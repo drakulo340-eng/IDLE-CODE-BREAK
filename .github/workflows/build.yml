@@ -16,56 +16,67 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Baixar projeto
+      - name: Baixar repositorio
         uses: actions/checkout@v4
 
       - name: Instalar Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Localizar e compilar projeto
+      - name: Extrair e compilar projeto
         shell: pwsh
         run: |
+          $zip = Join-Path $env:GITHUB_WORKSPACE "CODE_BREAK_RUST_GITHUB.zip"
+
+          if (!(Test-Path $zip)) {
+            throw "Arquivo ZIP nao encontrado!"
+          }
+
+          $folder = Join-Path $env:RUNNER_TEMP "code-break-source"
+
+          Expand-Archive `
+            -LiteralPath $zip `
+            -DestinationPath $folder `
+            -Force
+
           $manifest = Get-ChildItem `
-            -Path $env:GITHUB_WORKSPACE `
+            -Path $folder `
             -Filter "Cargo.toml" `
             -Recurse `
             -File |
-            Where-Object {
-              $_.FullName -notmatch '[\\/](target|\.git)[\\/]'
-            } |
             Select-Object -First 1
 
-          if (-not $manifest) {
-            Write-Host "Cargo.toml nao encontrado!"
-            Get-ChildItem $env:GITHUB_WORKSPACE -Force
-            throw "Projeto Rust nao encontrado."
+          if (!$manifest) {
+            throw "Cargo.toml nao encontrado dentro do ZIP!"
           }
 
-          Write-Host "Projeto encontrado:"
-          Write-Host $manifest.FullName
+          $project = $manifest.Directory.FullName
 
-          cargo build --release --manifest-path $manifest.FullName
+          Write-Host "Projeto encontrado em: $project"
+
+          cargo build --release `
+            --manifest-path $manifest.FullName `
+            --target x86_64-pc-windows-msvc
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
 
-          $release = Join-Path $manifest.Directory.FullName "target\release"
+          $exe = Join-Path $project "target\x86_64-pc-windows-msvc\release\code_break.exe"
 
-          $destination = Join-Path $env:GITHUB_WORKSPACE "artifacts"
-          New-Item -ItemType Directory -Force -Path $destination | Out-Null
-
-          $executables = Get-ChildItem $release -Filter "*.exe" -File
-
-          if (-not $executables) {
-            throw "Nenhum executavel foi encontrado."
+          if (!(Test-Path $exe)) {
+            throw "Executavel nao encontrado!"
           }
 
-          Copy-Item $executables.FullName -Destination $destination
+          $dist = Join-Path $env:GITHUB_WORKSPACE "dist"
+
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+          Copy-Item $exe -Destination "$dist\code_break.exe"
 
       - name: Disponibilizar executavel
         uses: actions/upload-artifact@v4
         with:
           name: CODE-BREAK-WINDOWS-x64
-          path: artifacts/*.exe
+          path: dist/code_break.exe
           if-no-files-found: error
+          retention-days: 14
