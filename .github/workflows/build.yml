@@ -22,11 +22,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Compilar aplicativo
+        working-directory: ./CODE_BREAK_RUST
         run: cargo build --release
 
       - name: Disponibilizar executavel
         uses: actions/upload-artifact@v4
         with:
           name: CODE-BREAK-WINDOWS-x64
-          path: target/release/*.exe
+          path: CODE_BREAK_RUST/target/release/*.exe
           if-no-files-found: error
