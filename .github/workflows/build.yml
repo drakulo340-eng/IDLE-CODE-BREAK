@@ -22,56 +22,97 @@ jobs:
       - name: Instalar Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Extrair e compilar projeto
+      - name: Localizar e compilar projeto
         shell: pwsh
         run: |
-          $zip = Join-Path $env:GITHUB_WORKSPACE "CODE_BREAK_RUST_GITHUB.zip"
+          $ErrorActionPreference = "Stop"
+          $workspace = $env:GITHUB_WORKSPACE
+          $source = Join-Path $env:RUNNER_TEMP "code-break-source"
 
-          if (!(Test-Path $zip)) {
-            throw "Arquivo ZIP nao encontrado!"
-          }
+          Write-Host "Arquivos encontrados no repositorio:"
+          Get-ChildItem $workspace -Force
 
-          $folder = Join-Path $env:RUNNER_TEMP "code-break-source"
-
-          Expand-Archive `
-            -LiteralPath $zip `
-            -DestinationPath $folder `
-            -Force
-
+          # Primeiro procura um projeto Rust ja extraido.
           $manifest = Get-ChildItem `
-            -Path $folder `
+            -Path $workspace `
             -Filter "Cargo.toml" `
-            -Recurse `
-            -File |
+            -Recurse -File |
+            Where-Object {
+              $_.FullName -notmatch '[\\/](\.git|target)[\\/]'
+            } |
             Select-Object -First 1
 
+          # Se nao encontrar, procura qualquer ZIP.
           if (!$manifest) {
-            throw "Cargo.toml nao encontrado dentro do ZIP!"
+            $zip = Get-ChildItem `
+              -Path $workspace `
+              -Filter "*.zip" `
+              -Recurse -File |
+              Where-Object {
+                $_.FullName -notmatch '[\\/]\.git[\\/]'
+              } |
+              Select-Object -First 1
+
+            if (!$zip) {
+              throw "Nenhum Cargo.toml ou arquivo ZIP encontrado no repositorio."
+            }
+
+            Write-Host "ZIP encontrado: $($zip.FullName)"
+
+            New-Item -ItemType Directory -Force -Path $source | Out-Null
+
+            Expand-Archive `
+              -LiteralPath $zip.FullName `
+              -DestinationPath $source `
+              -Force
+
+            $manifest = Get-ChildItem `
+              -Path $source `
+              -Filter "Cargo.toml" `
+              -Recurse -File |
+              Select-Object -First 1
           }
 
-          $project = $manifest.Directory.FullName
+          if (!$manifest) {
+            throw "Cargo.toml nao encontrado no projeto."
+          }
 
-          Write-Host "Projeto encontrado em: $project"
+          Write-Host "Projeto encontrado: $($manifest.FullName)"
 
+          # Descobrir a pasta de saida do Cargo.
+          $metadataOutput = cargo metadata `
+            --format-version 1 `
+            --no-deps `
+            --manifest-path $manifest.FullName
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Falha ao ler os metadados do projeto."
+          }
+
+          $metadata = $metadataOutput | ConvertFrom-Json
+
+          # Compilar para Windows 64 bits.
           cargo build --release `
             --manifest-path $manifest.FullName `
             --target x86_64-pc-windows-msvc
 
           if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
+            throw "A compilacao Rust falhou."
           }
 
-          $exe = Join-Path $project "target\x86_64-pc-windows-msvc\release\code_break.exe"
+          $exe = Join-Path `
+            $metadata.target_directory `
+            "x86_64-pc-windows-msvc\release\code_break.exe"
 
           if (!(Test-Path $exe)) {
-            throw "Executavel nao encontrado!"
+            throw "code_break.exe nao foi encontrado."
           }
 
-          $dist = Join-Path $env:GITHUB_WORKSPACE "dist"
+          $dist = Join-Path $workspace "dist"
 
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
-          Copy-Item $exe -Destination "$dist\code_break.exe"
+          Copy-Item $exe (Join-Path $dist "code_break.exe")
 
       - name: Disponibilizar executavel
         uses: actions/upload-artifact@v4
