@@ -1,3 +1,4 @@
+
 name: Build Code Break for Windows
 
 on:
@@ -15,19 +16,56 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Baixar codigo
+      - name: Baixar projeto
         uses: actions/checkout@v4
 
       - name: Instalar Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Compilar aplicativo
-        working-directory: ./CODE_BREAK_RUST
-        run: cargo build --release
+      - name: Localizar e compilar projeto
+        shell: pwsh
+        run: |
+          $manifest = Get-ChildItem `
+            -Path $env:GITHUB_WORKSPACE `
+            -Filter "Cargo.toml" `
+            -Recurse `
+            -File |
+            Where-Object {
+              $_.FullName -notmatch '[\\/](target|\.git)[\\/]'
+            } |
+            Select-Object -First 1
+
+          if (-not $manifest) {
+            Write-Host "Cargo.toml nao encontrado!"
+            Get-ChildItem $env:GITHUB_WORKSPACE -Force
+            throw "Projeto Rust nao encontrado."
+          }
+
+          Write-Host "Projeto encontrado:"
+          Write-Host $manifest.FullName
+
+          cargo build --release --manifest-path $manifest.FullName
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          $release = Join-Path $manifest.Directory.FullName "target\release"
+
+          $destination = Join-Path $env:GITHUB_WORKSPACE "artifacts"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+
+          $executables = Get-ChildItem $release -Filter "*.exe" -File
+
+          if (-not $executables) {
+            throw "Nenhum executavel foi encontrado."
+          }
+
+          Copy-Item $executables.FullName -Destination $destination
 
       - name: Disponibilizar executavel
         uses: actions/upload-artifact@v4
         with:
           name: CODE-BREAK-WINDOWS-x64
-          path: CODE_BREAK_RUST/target/release/*.exe
+          path: artifacts/*.exe
           if-no-files-found: error
